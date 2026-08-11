@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Json Orbs</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <canvas id="konfeti"></canvas>
+
+  <div class="titlebar">
+    <div class="titlebar-left">
+      <img src="../images/uygulama.png" class="titlebar-icon" alt="" onerror="this.style.display='none'" />
+      <span class="titlebar-title">Json Orbs</span>
+    </div>
+    <div class="titlebar-controls">
+      <button class="tb-btn btn-minimize" title="Küçült" onclick="minimize()">
+        <svg width="10" height="2" viewBox="0 0 10 2"><rect width="10" height="2" rx="1" fill="currentColor"/></svg>
+      </button>
+      <button class="tb-btn btn-close" title="Kapat" onclick="kapat()">
+        <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <div class="header">
+      <h1>Json Orbs</h1>
+      <p>Discord quest görevlerini otomatik tamamla ve ödülleri topla</p>
+    </div>
+
+    <div class="card">
+
+      <div class="field">
+        <label>Discord Token(lar)</label>
+        <div id="tokenListesi"></div>
+        <button class="btn-token-ekle" onclick="tokenEkle()">
+          <svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 1v10M1 6h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          Hesap Ekle
+        </button>
+        <p class="hedef-notu">Hesaplar paralel çalışır; aktif quest'ler otomatik taranır.</p>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat-kutu">
+          <span class="stat-label">Tamamlanan</span>
+          <span class="stat-deger" id="toplamTamamlanan">0</span>
+        </div>
+        <div class="stat-kutu">
+          <span class="stat-label">Atlanan</span>
+          <span class="stat-deger" id="toplamAtlanan">0</span>
+        </div>
+        <div class="stat-kutu">
+          <span class="stat-label">Hata</span>
+          <span class="stat-deger" id="toplamHata">0</span>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:16px">
+        <label>İşlem</label>
+        <div class="islem-kutu" id="islemDurumu">--</div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-baslat" id="btnBaslat" onclick="baslat()">Görevleri Başlat</button>
+        <button class="btn-durdur" id="btnDurdur" onclick="durdur()">Durdur</button>
+      </div>
+
+      <div class="log-kutu" id="logKutu"></div>
+
+    </div>
+
+    <div class="status-bar">
+      <div class="status-dot" id="statusDot"></div>
+      <span id="statusText">Hazır</span>
+    </div>
+
+    <div class="footer">
+      Made By <a class="footer-link" onclick="openLink()">swozinc</a>
+    </div>
+
+  </div>
+
+  <script>
+    const { ipcRenderer } = require('electron');
+
+    let calisiyor = false;
+    let durumlar = {};
+
+    function esc(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function yukle() {
+      const ayar = await ipcRenderer.invoke('ayarOku');
+
+      (ayar.tokenler || []).forEach(t => tokenEkle(t));
+      if (!ayar.tokenler || ayar.tokenler.length === 0) tokenEkle();
+    }
+
+    function tokenEkle(deger = '') {
+      const liste = document.getElementById('tokenListesi');
+      const satir = document.createElement('div');
+      satir.className = 'token-satir';
+      satir.innerHTML = `
+        <div class="input-wrap" style="flex:1">
+          <input type="password" class="token-input" placeholder="Token yapıştır..." value="${esc(deger)}" />
+          <button class="toggle-pass" onclick="tokenGoster(this)">👁</button>
+        </div>
+        <button class="btn-token-sil" onclick="this.parentElement.remove(); kaydet()">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      `;
+      satir.querySelector('.token-input').addEventListener('change', kaydet);
+      liste.appendChild(satir);
+    }
+
+    function tokenGoster(btn) {
+      const input = btn.previousElementSibling || btn.parentElement.querySelector('input');
+      input.type = input.type === 'password' ? 'text' : 'password';
+    }
+
+    function getTokenler() {
+      return [...document.querySelectorAll('.token-input')]
+        .map(i => i.value.trim()).filter(Boolean);
+    }
+
+    async function kaydet() {
+      const ayar = await ipcRenderer.invoke('ayarOku');
+      ayar.tokenler = getTokenler();
+      await ipcRenderer.invoke('ayarYaz', ayar);
+    }
+
+    function setStatus(tip) {
+      const dot  = document.getElementById('statusDot');
+      const text = document.getElementById('statusText');
+      dot.className = 'status-dot';
+      const d = { hazir: ['','Hazır'], bekliyor: ['bekliyor','Bağlanıyor...'], aktif: ['aktif','Başarılı'], gorev: ['gorev','Görev yapılıyor'], hata: ['hata','Hata oluştu'] }[tip] || ['','Hazır'];
+      if (d[0]) dot.classList.add(d[0]);
+      text.textContent = d[1];
+    }
+
+    function logEkle(mesaj, tip = 'bilgi') {
+      const kutu = document.getElementById('logKutu');
+      const satir = document.createElement('div');
+      satir.className = `log-satir ${tip}`;
+      satir.textContent = `[${new Date().toLocaleTimeString('tr-TR')}] ${mesaj}`;
+      kutu.appendChild(satir);
+      kutu.scrollTop = kutu.scrollHeight;
+    }
+
+    ipcRenderer.on('log', (_, { mesaj, tip }) => logEkle(mesaj, tip));
+
+    ipcRenderer.on('durum', (_, durum) => {
+      const guncel = durumlar[durum.token] || (durumlar[durum.token] = { completed: 0, skipped: 0, errors: 0 });
+      if (durum.tag !== undefined) guncel.tag = durum.tag;
+      if (durum.quest !== undefined) guncel.quest = durum.quest;
+      if (durum.done !== undefined) guncel.done = durum.done;
+      if (durum.target !== undefined) guncel.target = durum.target;
+      if (durum.completed !== undefined) guncel.completed = durum.completed;
+      if (durum.skipped !== undefined) guncel.skipped = durum.skipped;
+      if (durum.errors !== undefined) guncel.errors = durum.errors;
+
+      let tamam = 0, atla = 0, hata = 0;
+      for (const k of Object.keys(durumlar)) {
+        tamam += durumlar[k].completed || 0;
+        atla += durumlar[k].skipped || 0;
+        hata += durumlar[k].errors || 0;
+      }
+      document.getElementById('toplamTamamlanan').textContent = tamam;
+      document.getElementById('toplamAtlanan').textContent = atla;
+      document.getElementById('toplamHata').textContent = hata;
+
+      let metin = '--';
+      if (durum.quest) {
+        metin = `${durum.tag || ''} • ${durum.quest}`;
+        if (durum.done !== undefined && durum.target) metin += `  ${durum.done}/${durum.target}`;
+      } else if (durum.tag) {
+        metin = `${durum.tag} — ${durum.phase === 'tarama' ? 'taranıyor...' : 'işlem'}`;
+      }
+      document.getElementById('islemDurumu').textContent = metin;
+    });
+
+    async function baslat() {
+      if (calisiyor) return;
+
+      const tokenler = getTokenler();
+
+      if (!tokenler.length) { logEkle('En az bir token ekle!', 'hata'); setStatus('hata'); return; }
+
+      const btn = document.getElementById('btnBaslat');
+
+      calisiyor = true;
+      durumlar = {};
+      btn.disabled = true;
+      btn.textContent = 'Çalışıyor...';
+      setStatus('bekliyor');
+      document.getElementById('logKutu').innerHTML = '';
+      document.getElementById('toplamTamamlanan').textContent = '0';
+      document.getElementById('toplamAtlanan').textContent = '0';
+      document.getElementById('toplamHata').textContent = '0';
+      document.getElementById('islemDurumu').textContent = '--';
+      logEkle(`Quest taraması başladı | ${tokenler.length} hesap`, 'bilgi');
+
+      await kaydet();
+      const sonuclar = await ipcRenderer.invoke('baslat', { tokenler });
+
+      calisiyor = false;
+      btn.disabled = false;
+      btn.textContent = 'Görevleri Başlat';
+      setStatus('hazir');
+
+      const tamam = sonuclar.reduce((a, s) => a + (s.completed || 0), 0);
+      const atla = sonuclar.reduce((a, s) => a + (s.skipped || 0), 0);
+      const hata = sonuclar.reduce((a, s) => a + (s.errors || 0), 0);
+      const iptal = sonuclar.some(s => s.fatal === 'iptal');
+
+      if (iptal) {
+        setStatus('hata');
+        logEkle(`İşlem durduruldu. Özet: ✅${tamam} ⏭️${atla} ❌${hata}`, 'uyari');
+      } else {
+        logEkle(`Özet: ✅${tamam} ⏭️${atla} ❌${hata}`, 'basari');
+        if (tamam > 0) {
+          setStatus('aktif');
+          konfetiBas();
+        }
+      }
+    }
+
+    function durdur() {
+      if (!calisiyor) return;
+      logEkle('Durdurma isteği iletildi...', 'uyari');
+      ipcRenderer.send('durdur');
+    }
+
+    function minimize() { ipcRenderer.send('minimize'); }
+    function kapat()    { ipcRenderer.send('kapat'); }
+    function openLink() { ipcRenderer.send('openLink', 'https://discord.gg/json'); }
+
+    function konfetiBas() {
+      const canvas = document.getElementById('konfeti');
+      const ctx = canvas.getContext('2d');
+      canvas.width  = window.innerWidth;
+      canvas.height = window.innerHeight;
+      canvas.style.display = 'block';
+
+      const renkler = ['#ff9500','#ffb74d','#ff6d00','#ffe082','#ffd54f','#fff'];
+      const parcalar = Array.from({ length: 120 }, () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * -canvas.height,
+        w: Math.random() * 8 + 4,
+        h: Math.random() * 14 + 6,
+        r: Math.random() * Math.PI * 2,
+        rS: (Math.random() - 0.5) * 0.2,
+        vY: Math.random() * 4 + 2,
+        vX: (Math.random() - 0.5) * 2,
+        renk: renkler[Math.floor(Math.random() * renkler.length)],
+      }));
+
+      let frame = 0;
+      function ciz() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        parcalar.forEach(p => {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.r);
+          ctx.fillStyle = p.renk;
+          ctx.globalAlpha = Math.max(0, 1 - frame / 120);
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+          ctx.restore();
+          p.y += p.vY;
+          p.x += p.vX;
+          p.r += p.rS;
+        });
+        frame++;
+        if (frame < 140) requestAnimationFrame(ciz);
+        else { ctx.clearRect(0, 0, canvas.width, canvas.height); canvas.style.display = 'none'; }
+      }
+      ciz();
+    }
+
+    yukle();
+  </script>
+
+</body>
+</html>
